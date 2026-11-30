@@ -107,6 +107,10 @@
 
     .detail .row > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .detail .row > span:last-child { flex-shrink: 0; white-space: nowrap; }
+    /* Tap an answer to fix it. Looks like the plain answer, with a hint it can be tapped. */
+    .edit { border: 0; background: none; font: inherit; padding: 0 0 0 6px; cursor: pointer; }
+    .edit::after { content: " ✎"; color: var(--hint); font-weight: 400; }
+    .edit.remove::after { content: ""; }
 
     .btn {
       min-height: 44px; border: 0; border-radius: 12px; padding: 0 16px;
@@ -255,6 +259,13 @@
       document.getElementById("set-target").onclick = openTarget;
       const cheatBtn = document.getElementById("cheat");
       if (cheatBtn) cheatBtn.onclick = () => useCheat(cheatBtn.dataset.date);
+      app.querySelectorAll(".edit[data-slot]").forEach((el) => {
+        el.onclick = () => editDay("/api/check", { date: selected, slot: el.dataset.slot, sugar: Number(el.dataset.sugar) },
+          el.dataset.sugar === "1" ? "Change this answer to Sugar?" : "Change this answer to Clean?");
+      });
+      app.querySelectorAll(".edit[data-moment]").forEach((el) => {
+        el.onclick = () => editDay("/api/moment/remove", { id: Number(el.dataset.moment) }, "Remove this moment?");
+      });
 
       document.getElementById("prev").onclick = () => moveMonth(-1);
       document.getElementById("next").onclick = () => moveMonth(1);
@@ -308,7 +319,9 @@
       const rows = day.checks.map((c) => ({
         time: c.time || "",
         name: `${esc(c.emoji)} ${esc(c.message)}`,
-        answer: c.sugar === 1 ? '<span class="bad">Sugar</span>' : '<span class="ok">Clean</span>',
+        // Tap to flip the answer.
+        answer: `<button class="edit ${c.sugar === 1 ? "bad" : "ok"}" data-slot="${esc(c.slot)}" data-sugar="${c.sugar === 1 ? 0 : 1}">` +
+          `${c.sugar === 1 ? "Sugar" : "Clean"}</button>`,
       }));
       // Today: also show reminders not answered yet.
       if (date === data.today) {
@@ -323,12 +336,13 @@
         rows.push({
           time: m.time,
           name: m.kind === "refused" ? "💪 Refused sugar" : "🍬 Had sugar",
-          answer: m.kind === "refused" ? '<span class="ok">Clean</span>' : '<span class="bad">Sugar</span>',
+          answer: (m.kind === "refused" ? '<span class="ok">Clean</span>' : '<span class="bad">Sugar</span>') +
+            `<button class="edit remove muted" data-moment="${m.id}" aria-label="Remove">✕</button>`,
         });
       }
       rows.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
       const list = rows.map((r) =>
-        `<div class="row"><span><span class="muted">${esc(r.time)}</span> ${r.name}</span>${r.answer}</div>`).join("");
+        `<div class="row"><span><span class="muted">${esc(r.time)}</span> ${r.name}</span><span>${r.answer}</span></div>`).join("");
 
       return `<span class="muted" style="font-size: 13px">${label}</span>${list || '<span class="muted">Nothing logged.</span>'}` +
         cheatHtml(date) + dayMsg;
@@ -365,6 +379,25 @@
       await reload();
       tg?.HapticFeedback?.notificationOccurred("success");
       render();
+    }
+
+    // Fix a wrong tap on a day: flip an answer, or remove a moment.
+    // One edit at a time: a double tap would open two confirms (Telegram throws on the second).
+    let editing = false;
+    async function editDay(path, payload, question) {
+      if (editing) return;
+      editing = true;
+      try {
+        if (!(await confirmBox(question))) return;
+        const res = await apiPut(path, payload);
+        dayMsg = res.ok ? "" : `<p class="msg err">${esc(res.error)}</p>`;
+        // Reload on errors too: a 404 means the page is out of date (e.g. /undo in the chat).
+        await reload();
+        if (res.ok) tg?.HapticFeedback?.notificationOccurred("success");
+        render();
+      } finally {
+        editing = false;
+      }
     }
 
     // PUT JSON to the API. Returns { ok, error, body } and never throws.
