@@ -42,6 +42,12 @@ export default {
     if (url.pathname === "/api/cheat" && request.method === "PUT") {
       return handleCheat(request, env, url);
     }
+    if (url.pathname === "/api/check" && request.method === "PUT") {
+      return handleEditCheck(request, env, url);
+    }
+    if (url.pathname === "/api/moment/remove" && request.method === "PUT") {
+      return handleRemoveMoment(request, env, url);
+    }
     if (url.pathname === "/api/widget") {
       return handleWidget(request, env);
     }
@@ -1037,6 +1043,70 @@ async function handleCheat(request, env, url) {
   return Response.json({ ok: true });
 }
 
+// ---------- Editing past days (Mini App day card) ----------
+
+// { date, slot, sugar: 0|1 } changes an existing reminder answer (a wrong tap).
+async function handleEditCheck(request, env, url) {
+  const user = await miniAppUser(request, env);
+  if (!user) {
+    console.warn("edit check: unauthorized");
+    return Response.json({ error: "unauthorized" }, { status: 403 });
+  }
+  const body = await request.json().catch(() => null);
+  const date = body?.date;
+  const slot = body?.slot;
+  const sugar = body?.sugar;
+  const validInput = DATE_RE.test(date || "") && typeof slot === "string" && (sugar === 0 || sugar === 1);
+  if (!validInput) {
+    console.warn("edit check: bad input", { userId: user.id, body });
+    return Response.json({ error: "bad input" }, { status: 400 });
+  }
+
+  const { meta } = await env.DB.prepare("UPDATE checks SET sugar = ? WHERE user_id = ? AND date = ? AND slot = ?")
+    .bind(sugar, user.id, date, slot)
+    .run();
+  if (meta.changes !== 1) {
+    console.warn("edit check: not found", { userId: user.id, date, slot });
+    return Response.json({ error: "answer not found" }, { status: 404 });
+  }
+  console.log("check edited", { userId: user.id, date, slot, sugar });
+  await afterDayEdit(env, user.id, url.origin, date);
+  return Response.json({ ok: true });
+}
+
+// { id } removes a logged moment (like /undo, but any moment).
+async function handleRemoveMoment(request, env, url) {
+  const user = await miniAppUser(request, env);
+  if (!user) {
+    console.warn("remove moment: unauthorized");
+    return Response.json({ error: "unauthorized" }, { status: 403 });
+  }
+  const body = await request.json().catch(() => null);
+  const id = body?.id;
+  if (!Number.isInteger(id)) {
+    console.warn("remove moment: bad id", { userId: user.id, id });
+    return Response.json({ error: "bad input" }, { status: 400 });
+  }
+
+  const row = await env.DB.prepare("DELETE FROM moments WHERE id = ? AND user_id = ? RETURNING date, time, kind")
+    .bind(id, user.id)
+    .first();
+  if (!row) {
+    console.warn("remove moment: not found", { userId: user.id, id });
+    return Response.json({ error: "moment not found" }, { status: 404 });
+  }
+  console.log("moment removed", { userId: user.id, id, ...row });
+  await afterDayEdit(env, user.id, url.origin, row.date);
+  return Response.json({ ok: true });
+}
+
+// A day may have stopped being sugar: give its cheat day back, and the target may now be reached.
+async function afterDayEdit(env, userId, origin, date) {
+  let s = await userStats(env, userId);
+  if (await dropStaleCheat(env, userId, date, s)) s = await userStats(env, userId);
+  await checkTarget(env, userId, origin, s);
+}
+
 // After anything that can raise progress: if the active target is reached, mark it and pay the reward.
 // `s` is a fresh userStats result.
 async function checkTarget(env, userId, origin, s) {
@@ -1297,13 +1367,13 @@ async function userStats(env, userId) {
   return { days, today, tz, reminders, stats, target, cheatDays };
 }
 
-// Returns { "2026-11-13": { checks: [{ slot, sugar, time, emoji, message }], moments: [{ time, kind }], cheat }, ... }
+// Returns { "2026-11-13": { checks: [{ slot, sugar, time, emoji, message }], moments: [{ id, time, kind }], cheat }, ... }
 async function loadDays(env, userId) {
   const [checks, moments, cheats] = await env.DB.batch([
     env.DB.prepare(
       "SELECT date, slot, sugar, time, emoji, message FROM checks WHERE user_id = ? ORDER BY date, time"
     ).bind(userId),
-    env.DB.prepare("SELECT date, time, kind FROM moments WHERE user_id = ? ORDER BY date, time, id").bind(userId),
+    env.DB.prepare("SELECT id, date, time, kind FROM moments WHERE user_id = ? ORDER BY date, time, id").bind(userId),
     env.DB.prepare("SELECT date FROM cheats WHERE user_id = ?").bind(userId),
   ]);
 
@@ -1314,7 +1384,7 @@ async function loadDays(env, userId) {
     dayFor(date).checks.push(check);
   }
   for (const row of moments.results) {
-    dayFor(row.date).moments.push({ time: row.time, kind: row.kind });
+    dayFor(row.date).moments.push({ id: row.id, time: row.time, kind: row.kind });
   }
   // Only on days with records: a cheat on a day whose sugar was undone does nothing.
   for (const row of cheats.results) {
