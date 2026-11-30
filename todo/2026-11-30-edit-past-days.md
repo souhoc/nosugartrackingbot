@@ -1,7 +1,8 @@
 ---
 title: Edit past days
 date: 2026-11-30
-state: in progress
+state: completed
+pr: https://github.com/souhoc/nosugartrackingbot/pull/9
 branch: feat/edit-past-days
 type: feature
 ---
@@ -17,3 +18,4 @@ type: feature
 
 ## Log
 - 2026-11-30 created (in progress)
+- 2026-11-30 completed — merged in #9, released v1.7.0
