@@ -382,15 +382,22 @@
     }
 
     // Fix a wrong tap on a day: flip an answer, or remove a moment.
+    // One edit at a time: a double tap would open two confirms (Telegram throws on the second).
+    let editing = false;
     async function editDay(path, payload, question) {
-      if (!(await confirmBox(question))) return;
-      const res = await apiPut(path, payload);
-      dayMsg = res.ok ? "" : `<p class="msg err">${esc(res.error)}</p>`;
-      if (res.ok) {
+      if (editing) return;
+      editing = true;
+      try {
+        if (!(await confirmBox(question))) return;
+        const res = await apiPut(path, payload);
+        dayMsg = res.ok ? "" : `<p class="msg err">${esc(res.error)}</p>`;
+        // Reload on errors too: a 404 means the page is out of date (e.g. /undo in the chat).
         await reload();
-        tg?.HapticFeedback?.notificationOccurred("success");
+        if (res.ok) tg?.HapticFeedback?.notificationOccurred("success");
+        render();
+      } finally {
+        editing = false;
       }
-      render();
     }
 
     // PUT JSON to the API. Returns { ok, error, body } and never throws.

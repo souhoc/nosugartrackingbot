@@ -1062,8 +1062,8 @@ async function handleEditCheck(request, env, url) {
     return Response.json({ error: "bad input" }, { status: 400 });
   }
 
-  const { meta } = await env.DB.prepare("UPDATE checks SET sugar = ? WHERE user_id = ? AND date = ? AND slot = ?")
-    .bind(sugar, user.id, date, slot)
+  const { meta } = await env.DB.prepare("UPDATE checks SET sugar = ?, answered_at = ? WHERE user_id = ? AND date = ? AND slot = ?")
+    .bind(sugar, new Date().toISOString(), user.id, date, slot)
     .run();
   if (meta.changes !== 1) {
     console.warn("edit check: not found", { userId: user.id, date, slot });
