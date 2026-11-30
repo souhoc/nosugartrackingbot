@@ -925,9 +925,16 @@ function streakStart(days, today) {
 
 // A cheat day only means something on a sugar day. If the day stopped being one
 // (sugar moment undone, answer changed to clean), drop it so the cheat day comes back.
+// Not if a target was reached on or after that day: the cheat may have helped reach it, and
+// flipping the day clean then sugar again would earn a free cheat day. Then it stays used.
 async function dropStaleCheat(env, userId, date, s) {
   if (dayStatus(s.days[date]) === "cheat") return false;
-  const { meta } = await env.DB.prepare("DELETE FROM cheats WHERE user_id = ? AND date = ?").bind(userId, date).run();
+  const { meta } = await env.DB.prepare(
+    `DELETE FROM cheats WHERE user_id = ? AND date = ?
+     AND NOT EXISTS (SELECT 1 FROM targets WHERE user_id = ? AND reached >= ?)`
+  )
+    .bind(userId, date, userId, date)
+    .run();
   if (meta.changes > 0) console.log("cheat day given back, day is no longer sugar", { userId, date });
   return meta.changes > 0;
 }
